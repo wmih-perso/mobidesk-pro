@@ -267,3 +267,93 @@ def cash(session: Session, word: str = "") -> str:
         out.append(f"− Payé aux fournisseurs : {da(supplier_paid)}")
     out.append(f"\nSolde espèces : <b>{da(total)}</b>")
     return "\n".join(out)
+
+
+def available(session: Session, query: str, admin: bool) -> str:
+    """Stock disponible : produits en stock seulement. Sans recherche,
+    résumé par catégorie."""
+    query = query.strip()
+    if query:
+        found = list_displays(session, search=query, stock_state="in")
+        if not found:
+            return f"Aucun produit en stock pour « {esc(query)} »."
+        lines = [f"✅ <b>{len(found)} produit(s) en stock</b> pour « {esc(query)} »\n"]
+        for d in found[:MAX_LINES]:
+            name = f"{article_label(d.category, d.phone_model, d.reference)} — {d.brand}".strip(" —")
+            location = location_label(d.location_number)
+            extra = f" · 📦 {esc(location)}" if location else ""
+            lines.append(f"• {esc(name)}\n   <b>{d.quantity}</b> pcs{extra} · gros {da(d.sale_price_wholesale_cents)}")
+        if len(found) > MAX_LINES:
+            lines.append(f"\n… et {len(found) - MAX_LINES} autre(s). Précisez la recherche.")
+        return "\n".join(lines)
+    by_category: dict[str, list[int]] = {}
+    for d in list_displays(session, stock_state="in"):
+        entry = by_category.setdefault(d.category or "Sans catégorie", [0, 0])
+        entry[0] += 1
+        entry[1] += d.quantity
+    if not by_category:
+        return "Aucun produit en stock."
+    lines = ["📦 <b>Stock disponible par catégorie</b>\n"]
+    for category, (products, pieces) in sorted(by_category.items(), key=lambda kv: -kv[1][1]):
+        lines.append(f"• {esc(category)} : {products} produit(s), <b>{pieces}</b> pcs")
+    total_products = sum(v[0] for v in by_category.values())
+    total_pieces = sum(v[1] for v in by_category.values())
+    lines.append(f"\nTotal : {total_products} produit(s), <b>{total_pieces}</b> pcs")
+    if admin:
+        from app.capital import current_stock_value_cents
+
+        lines.append(f"Valeur d'achat : <b>{da(current_stock_value_cents(session))}</b>")
+    lines.append("\nPour un produit : <code>/dispo a15</code>")
+    return "\n".join(lines)
+
+
+def prices(session: Session, query: str) -> str:
+    """Prix d'achat d'un produit acheté chez plusieurs fournisseurs : lots
+    encore en stock (par fournisseur) et historique des achats."""
+    from app.merge import list_lots
+
+    query = query.strip()
+    if not query:
+        return "Tapez le produit, par exemple : <code>/prix a15</code>"
+    found = list_displays(session, search=query)
+    if not found:
+        return f"Aucun produit trouvé pour « {esc(query)} »."
+    suppliers = {s.id: s.name for s in list_suppliers(session, only_active=False)}
+    out = []
+    for d in found[:8]:
+        name = f"{article_label(d.category, d.phone_model, d.reference)} — {d.brand}".strip(" —")
+        out.append(f"🏷 <b>{esc(name)}</b>  ({esc(d.reference)})")
+        out.append(f"Stock : <b>{d.quantity}</b> pcs · gros {da(d.sale_price_wholesale_cents)}")
+        lots = list_lots(session, d.id)
+        if lots:
+            out.append("<u>En stock</u>")
+            for lot in lots:
+                out.append(f"• {esc(lot.supplier_name)} : {lot.quantity_remaining} pcs à "
+                           f"<b>{da(lot.unit_price_cents)}</b> ({to_local(lot.date):%d/%m/%Y})")
+        purchases: dict[str, list] = {}
+        for m in session.scalars(
+            select(StockMovement)
+            .where(StockMovement.display_id == d.id, StockMovement.change_quantity > 0,
+                   StockMovement.supplier_id.is_not(None), StockMovement.return_id.is_(None))
+            .order_by(StockMovement.created_at)
+        ):
+            purchases.setdefault(suppliers.get(m.supplier_id, "?"), []).append(m)
+        if purchases:
+            out.append("<u>Achats par fournisseur</u>")
+            last_prices = {s: ms[-1].unit_purchase_price_cents for s, ms in purchases.items()}
+            cheapest = min(last_prices.values())
+            for supplier, moves in sorted(purchases.items(), key=lambda kv: last_prices[kv[0]]):
+                last = moves[-1]
+                bought = sum(m.change_quantity for m in moves)
+                low = min(m.unit_purchase_price_cents for m in moves)
+                high = max(m.unit_purchase_price_cents for m in moves)
+                spread = f" (de {da(low)} à {da(high)})" if low != high else ""
+                mark = " ✅ moins cher" if len(purchases) > 1 and last_prices[supplier] == cheapest else ""
+                out.append(f"• {esc(supplier)} : dernier prix <b>{da(last.unit_purchase_price_cents)}</b> "
+                           f"le {to_local(last.created_at):%d/%m/%Y}{spread} · {bought} pcs achetées{mark}")
+        elif not lots:
+            out.append("Aucun achat fournisseur enregistré.")
+        out.append("")
+    if len(found) > 8:
+        out.append(f"… et {len(found) - 8} autre(s) produit(s). Précisez la recherche.")
+    return "\n".join(out).strip()

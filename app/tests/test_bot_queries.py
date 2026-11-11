@@ -71,3 +71,23 @@ def test_period_bounds_use_local_time():
     assert start == datetime.datetime(2026, 11, 10, 23, 0)  # minuit local = 23 h UTC
     assert queries.period_bounds("hier", now)[2] == datetime.datetime(2026, 11, 10)
     assert queries.period_bounds("semaine", now)[2] == datetime.datetime(2026, 11, 9)  # lundi
+
+
+def test_available_and_prices_by_supplier(db_session):
+    db = db_session
+    d, _r = _setup(db)
+    salam = db.query(__import__("app.models", fromlist=["Supplier"]).Supplier).one()
+    zaim = create_supplier(db, name="Zaim")
+    apply_stock_batch(db, direction=1, reason="Achat fournisseur", lines=[(d.id, 2, 1650 * DA)],
+                      supplier_id=salam.id, versement_cents=0)
+    apply_stock_batch(db, direction=1, reason="Achat fournisseur", lines=[(d.id, 1, 1580 * DA)],
+                      supplier_id=zaim.id, versement_cents=0)
+    summary = queries.available(db, "", admin=True)
+    assert "Afficheur : 1 produit(s), <b>4</b> pcs" in summary and "Batterie" not in summary
+    assert "Valeur d'achat" in summary and "Valeur" not in queries.available(db, "", admin=False)
+    assert "BAT" not in queries.available(db, "redmi", admin=False)  # en rupture → absent
+    text = queries.prices(db, "a76")
+    assert "Zaim : 1 pcs à <b>1 580 DA</b>" in text
+    assert "SALAM STAR ORAN : dernier prix <b>1 650 DA</b>" in text
+    assert "Zaim : dernier prix <b>1 580 DA</b>" in text and "✅ moins cher" in text
+    assert text.index("Zaim : dernier prix") < text.index("SALAM STAR ORAN : dernier prix")

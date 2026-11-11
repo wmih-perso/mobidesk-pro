@@ -50,12 +50,14 @@ HELP = """<b>MobiDesk — commandes</b>
 
 🔍 <code>/stock a15</code> — stock, emplacement, prix
    (ou tapez simplement le nom du produit)
+✅ <code>/dispo</code> — stock disponible (<code>/dispo a15</code>)
 ⚠️ <code>/rupture</code> — produits en stock bas
 🧾 <code>/ventes</code> — ventes du jour
    <code>/ventes hier</code> · <code>semaine</code> · <code>mois</code>
 👤 <code>/revendeur rezki</code> — solde, dernières ventes
 """
-HELP_ADMIN = """💳 <code>/dettes</code> — revendeurs et fournisseurs
+HELP_ADMIN = """🏷 <code>/prix a15</code> — prix d'achat par fournisseur
+💳 <code>/dettes</code> — revendeurs et fournisseurs
 💰 <code>/caisse</code> — espèces du jour (<code>/caisse hier</code>)
 👥 <code>/utilisateurs</code> — personnes autorisées
 🚫 <code>/retirer nom</code> — retirer un accès
@@ -208,6 +210,16 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: boo
 
 
 @restricted()
+async def cmd_available(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: bool) -> None:
+    await _reply(update, _query(queries.available, _arg(context), admin))
+
+
+@restricted(admin_only=True)
+async def cmd_prices(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: bool) -> None:
+    await _reply(update, _query(queries.prices, _arg(context)))
+
+
+@restricted()
 async def cmd_low(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: bool) -> None:
     await _reply(update, _query(queries.low_stock, admin))
 
@@ -261,6 +273,8 @@ def main() -> None:
     app.add_handler(CommandHandler(["aide", "help"], cmd_help))
     app.add_handler(CommandHandler("stock", cmd_stock))
     app.add_handler(CommandHandler("rupture", cmd_low))
+    app.add_handler(CommandHandler("dispo", cmd_available))
+    app.add_handler(CommandHandler("prix", cmd_prices))
     app.add_handler(CommandHandler("ventes", cmd_sales))
     app.add_handler(CommandHandler("revendeur", cmd_reseller))
     app.add_handler(CommandHandler("dettes", cmd_debts))
