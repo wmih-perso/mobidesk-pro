@@ -88,9 +88,9 @@ def test_available_and_prices_by_supplier(db_session):
     assert "BAT" not in queries.available(db, "redmi", admin=False)  # en rupture → absent
     text = queries.prices(db, "a76")
     assert "Zaim : 1 pcs à <b>1 580 DA</b>" in text
-    assert "SALAM STAR ORAN : dernier prix <b>1 650 DA</b>" in text
-    assert "Zaim : dernier prix <b>1 580 DA</b>" in text and "✅ moins cher" in text
-    assert text.index("Zaim : dernier prix") < text.index("SALAM STAR ORAN : dernier prix")
+    assert "Dernier prix</u> : Zaim 1 580 DA ✅ · SALAM STAR ORAN 1 650 DA" in text
+    assert "2 dernier(s) achat(s)" in text
+    assert text.index("Zaim — 1 × <b>1 580 DA</b>") < text.index("SALAM STAR ORAN — 2 × <b>1 650 DA</b>")
 
 
 def test_purchase_history_lists_every_purchase(db_session):

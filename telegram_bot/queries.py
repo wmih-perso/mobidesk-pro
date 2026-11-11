@@ -309,7 +309,8 @@ def available(session: Session, query: str, admin: bool) -> str:
 
 def prices(session: Session, query: str) -> str:
     """Prix d'achat d'un produit acheté chez plusieurs fournisseurs : lots
-    encore en stock (par fournisseur) et historique des achats."""
+    encore en stock (par fournisseur), dernier prix chez chacun et les 10
+    derniers achats (date, fournisseur, quantité, prix, facture)."""
     from app.merge import list_lots
 
     query = query.strip()
@@ -330,27 +331,30 @@ def prices(session: Session, query: str) -> str:
             for lot in lots:
                 out.append(f"• {esc(lot.supplier_name)} : {lot.quantity_remaining} pcs à "
                            f"<b>{da(lot.unit_price_cents)}</b> ({to_local(lot.date):%d/%m/%Y})")
-        purchases: dict[str, list] = {}
-        for m in session.scalars(
+        moves = session.scalars(
             select(StockMovement)
             .where(StockMovement.display_id == d.id, StockMovement.change_quantity > 0,
                    StockMovement.supplier_id.is_not(None), StockMovement.return_id.is_(None))
-            .order_by(StockMovement.created_at)
-        ):
-            purchases.setdefault(suppliers.get(m.supplier_id, "?"), []).append(m)
-        if purchases:
-            out.append("<u>Achats par fournisseur</u>")
-            last_prices = {s: ms[-1].unit_purchase_price_cents for s, ms in purchases.items()}
-            cheapest = min(last_prices.values())
-            for supplier, moves in sorted(purchases.items(), key=lambda kv: last_prices[kv[0]]):
-                last = moves[-1]
-                bought = sum(m.change_quantity for m in moves)
-                low = min(m.unit_purchase_price_cents for m in moves)
-                high = max(m.unit_purchase_price_cents for m in moves)
-                spread = f" (de {da(low)} à {da(high)})" if low != high else ""
-                mark = " ✅ moins cher" if len(purchases) > 1 and last_prices[supplier] == cheapest else ""
-                out.append(f"• {esc(supplier)} : dernier prix <b>{da(last.unit_purchase_price_cents)}</b> "
-                           f"le {to_local(last.created_at):%d/%m/%Y}{spread} · {bought} pcs achetées{mark}")
+            .order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
+        ).all()
+        if moves:
+            # Dernier prix chez chaque fournisseur, du moins cher au plus cher.
+            last_by_supplier: dict[str, int] = {}
+            for m in moves:  # du plus récent au plus ancien
+                last_by_supplier.setdefault(suppliers.get(m.supplier_id, "?"), m.unit_purchase_price_cents)
+            ranked = sorted(last_by_supplier.items(), key=lambda kv: kv[1])
+            summary = " · ".join(
+                f"{esc(name)} {da(price)}" + (" ✅" if len(ranked) > 1 and price == ranked[0][1] else "")
+                for name, price in ranked
+            )
+            out.append(f"<u>Dernier prix</u> : {summary}")
+            out.append(f"<u>{min(len(moves), 10)} dernier(s) achat(s)</u>")
+            for m in moves[:10]:
+                invoice = f" · fact. {esc(m.invoice_number)}" if m.invoice_number else ""
+                out.append(f"• {to_local(m.created_at):%d/%m/%Y} — {esc(suppliers.get(m.supplier_id, '?'))} — "
+                           f"{m.change_quantity} × <b>{da(m.unit_purchase_price_cents)}</b>{invoice}")
+            if len(moves) > 10:
+                out.append(f"… {len(moves) - 10} achat(s) plus ancien(s) : <code>/achats {esc(d.reference)}</code>")
         elif not lots:
             out.append("Aucun achat fournisseur enregistré.")
         out.append("")
