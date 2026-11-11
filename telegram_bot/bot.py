@@ -57,6 +57,7 @@ HELP = """<b>MobiDesk — commandes</b>
 👤 <code>/revendeur rezki</code> — solde, dernières ventes
 """
 HELP_ADMIN = """🏷 <code>/prix a15</code> — prix d'achat par fournisseur
+🧾 <code>/achats a15</code> — historique complet des achats
 💳 <code>/dettes</code> — revendeurs et fournisseurs
 💰 <code>/caisse</code> — espèces du jour (<code>/caisse hier</code>)
 👥 <code>/utilisateurs</code> — personnes autorisées
@@ -219,6 +220,11 @@ async def cmd_prices(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: 
     await _reply(update, _query(queries.prices, _arg(context)))
 
 
+@restricted(admin_only=True)
+async def cmd_purchases(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: bool) -> None:
+    await _reply(update, _query(queries.purchases, _arg(context)))
+
+
 @restricted()
 async def cmd_low(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: bool) -> None:
     await _reply(update, _query(queries.low_stock, admin))
@@ -275,6 +281,7 @@ def main() -> None:
     app.add_handler(CommandHandler("rupture", cmd_low))
     app.add_handler(CommandHandler("dispo", cmd_available))
     app.add_handler(CommandHandler("prix", cmd_prices))
+    app.add_handler(CommandHandler("achats", cmd_purchases))
     app.add_handler(CommandHandler("ventes", cmd_sales))
     app.add_handler(CommandHandler("revendeur", cmd_reseller))
     app.add_handler(CommandHandler("dettes", cmd_debts))

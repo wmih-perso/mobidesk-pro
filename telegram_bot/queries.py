@@ -357,3 +357,43 @@ def prices(session: Session, query: str) -> str:
     if len(found) > 8:
         out.append(f"… et {len(found) - 8} autre(s) produit(s). Précisez la recherche.")
     return "\n".join(out).strip()
+
+
+def purchases(session: Session, query: str) -> str:
+    """Historique complet des achats d'un produit, achat par achat (date,
+    fournisseur, quantité, prix, n° de facture), du plus récent au plus ancien."""
+    query = query.strip()
+    if not query:
+        return "Tapez le produit, par exemple : <code>/achats aff a17</code>"
+    found = list_displays(session, search=query)
+    if not found:
+        return f"Aucun produit trouvé pour « {esc(query)} »."
+    suppliers = {s.id: s.name for s in list_suppliers(session, only_active=False)}
+    out = []
+    for d in found[:5]:
+        name = f"{article_label(d.category, d.phone_model, d.reference)} — {d.brand}".strip(" —")
+        moves = session.scalars(
+            select(StockMovement)
+            .where(StockMovement.display_id == d.id, StockMovement.change_quantity > 0,
+                   StockMovement.return_id.is_(None))
+            .order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
+        ).all()
+        out.append(f"🧾 <b>{esc(name)}</b>  ({esc(d.reference)})")
+        if not moves:
+            out.append("Aucun achat enregistré.\n")
+            continue
+        total_qty = sum(m.change_quantity for m in moves)
+        total_cost = sum(m.change_quantity * m.unit_purchase_price_cents for m in moves)
+        out.append(f"{len(moves)} achat(s) · {total_qty} pcs · prix moyen "
+                   f"<b>{da(round(total_cost / total_qty))}</b>")
+        for m in moves[:30]:
+            who = suppliers.get(m.supplier_id) or (m.reason or "Entrée de stock")
+            invoice = f" · fact. {esc(m.invoice_number)}" if m.invoice_number else ""
+            out.append(f"• {to_local(m.created_at):%d/%m/%Y} — {esc(who)} — "
+                       f"{m.change_quantity} × <b>{da(m.unit_purchase_price_cents)}</b>{invoice}")
+        if len(moves) > 30:
+            out.append(f"… et {len(moves) - 30} achat(s) plus ancien(s).")
+        out.append("")
+    if len(found) > 5:
+        out.append(f"… et {len(found) - 5} autre(s) produit(s). Précisez la recherche.")
+    return "\n".join(out).strip()

@@ -91,3 +91,18 @@ def test_available_and_prices_by_supplier(db_session):
     assert "SALAM STAR ORAN : dernier prix <b>1 650 DA</b>" in text
     assert "Zaim : dernier prix <b>1 580 DA</b>" in text and "✅ moins cher" in text
     assert text.index("Zaim : dernier prix") < text.index("SALAM STAR ORAN : dernier prix")
+
+
+def test_purchase_history_lists_every_purchase(db_session):
+    db = db_session
+    d, _r = _setup(db)
+    salam = db.query(__import__("app.models", fromlist=["Supplier"]).Supplier).one()
+    apply_stock_batch(db, direction=1, reason="Achat fournisseur", lines=[(d.id, 2, 1650 * DA)],
+                      supplier_id=salam.id, versement_cents=0, invoice_number="108053")
+    apply_stock_batch(db, direction=1, reason="Achat fournisseur", lines=[(d.id, 1, 1700 * DA)],
+                      supplier_id=salam.id, versement_cents=0)
+    text = queries.purchases(db, "a76")
+    assert "3 achat(s) · 6 pcs" in text  # stock initial + 2 achats
+    assert "SALAM STAR ORAN — 2 × <b>1 650 DA</b> · fact. 108053" in text
+    assert "SALAM STAR ORAN — 1 × <b>1 700 DA</b>" in text
+    assert "Stock initial — 3 × <b>1 680 DA</b>" in text
