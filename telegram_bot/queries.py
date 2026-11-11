@@ -63,7 +63,10 @@ def period_bounds(word: str, now_local: datetime.datetime | None = None):
     today = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
     label = PERIODS.get(word.strip().lower())
     if label is None:
-        raise ValueError(word)
+        day = _parse_day(word, now_local)  # « 06/11 » ou « 06/11/2026 »
+        start = day
+        end = min(day + datetime.timedelta(days=1, microseconds=-1), now_local)
+        return _local_to_utc(start), _local_to_utc(end), start, end, f"du {day:%d/%m/%Y}"
     if label == "hier":
         start, end = today - datetime.timedelta(days=1), today - datetime.timedelta(microseconds=1)
     elif label == "cette semaine":
@@ -73,6 +76,21 @@ def period_bounds(word: str, now_local: datetime.datetime | None = None):
     else:
         start, end = today, now_local
     return _local_to_utc(start), _local_to_utc(end), start, end, label
+
+
+def _parse_day(word: str, now_local: datetime.datetime) -> datetime.datetime:
+    import re
+
+    m = re.fullmatch(r"\s*(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\s*", word or "")
+    if not m:
+        raise ValueError(word)
+    year = int(m.group(3)) if m.group(3) else now_local.year
+    if year < 100:
+        year += 2000
+    try:
+        return datetime.datetime(year, int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        raise ValueError(word) from None
 
 
 # ---------------------------------------------------------------------------
@@ -401,3 +419,115 @@ def purchases(session: Session, query: str) -> str:
     if len(found) > 5:
         out.append(f"… et {len(found) - 5} autre(s) produit(s). Précisez la recherche.")
     return "\n".join(out).strip()
+
+
+def day_report(session: Session, word: str = "") -> str:
+    """Rapport détaillé (administrateur) : chaque vente avec ses produits et
+    son bénéfice, les achats, les retours, les versements, les frais, puis
+    le résumé (chiffre d'affaires, bénéfice net, espèces)."""
+    try:
+        start, end, local_start, local_end, label = period_bounds(word)
+    except ValueError:
+        return ("Exemples : <code>/jour</code>, <code>/jour hier</code>, <code>/jour 06/11</code>, "
+                "<code>/jour semaine</code>")
+    suppliers = {s.id: s.name for s in list_suppliers(session, only_active=False)}
+    resellers = {r.id: r.name for r in list_resellers(session, only_active=False)}
+    out = [f"📅 <b>Rapport {label}</b>"]
+
+    # --- Ventes, ticket par ticket ---
+    tickets: dict[int, list] = {}
+    for m in sorted(list_sales(session, start=local_start, end=local_end),
+                    key=lambda m: (m.created_at, m.id)):
+        tickets.setdefault(m.movement_batch_id or -m.id, []).append(m)
+    revenue = sum(m.unit_sale_price_cents * abs(m.change_quantity) for ms in tickets.values() for m in ms)
+    gross = sum(m.profit_cents for ms in tickets.values() for m in ms)
+    out.append(f"\n🧾 <b>Ventes</b> ({len(tickets)} ticket(s) · {da(revenue)})")
+    for batch_id, ms in tickets.items():
+        first = ms[0]
+        total = sum(m.unit_sale_price_cents * abs(m.change_quantity) for m in ms)
+        profit = sum(m.profit_cents for m in ms)
+        who = resellers.get(first.reseller_id, "Client comptoir")
+        out.append(f"<b>{to_local(first.created_at):%H:%M}</b> #{batch_id} {esc(who)} — "
+                   f"<b>{da(total)}</b> (bénéf. {da(profit)})")
+        for m in ms:
+            d = m.display
+            name = article_label(d.category, d.phone_model, d.reference, m.model_label) if d else "?"
+            out.append(f"   {abs(m.change_quantity)} × {esc(name)} à {da(m.unit_sale_price_cents)}")
+    if not tickets:
+        out.append("aucune")
+
+    # --- Achats fournisseurs, par facture ---
+    purchases: dict[int, list] = {}
+    for m in session.scalars(
+        select(StockMovement)
+        .where(StockMovement.change_quantity > 0, StockMovement.supplier_id.is_not(None),
+               StockMovement.return_id.is_(None),
+               StockMovement.created_at >= start, StockMovement.created_at <= end)
+        .order_by(StockMovement.created_at, StockMovement.id)
+    ):
+        purchases.setdefault(m.movement_batch_id or -m.id, []).append(m)
+    bought = sum(m.unit_purchase_price_cents * m.change_quantity for ms in purchases.values() for m in ms)
+    out.append(f"\n📥 <b>Achats</b> ({len(purchases)} · {da(bought)})")
+    for ms in purchases.values():
+        first = ms[0]
+        total = sum(m.unit_purchase_price_cents * m.change_quantity for m in ms)
+        invoice = f" fact. {esc(first.invoice_number)}" if first.invoice_number else ""
+        out.append(f"<b>{to_local(first.created_at):%H:%M}</b> {esc(suppliers.get(first.supplier_id, '?'))}"
+                   f"{invoice} — {len(ms)} produit(s), {sum(m.change_quantity for m in ms)} pcs — "
+                   f"<b>{da(total)}</b> (payé {da(first.supplier_versement_cents)})")
+    if not purchases:
+        out.append("aucun")
+
+    # --- Retours ---
+    docs = session.scalars(
+        select(ReturnDoc).where(ReturnDoc.created_at >= start, ReturnDoc.created_at <= end)
+        .order_by(ReturnDoc.created_at)
+    ).all()
+    out.append(f"\n↩️ <b>Retours</b> ({len(docs)})")
+    settlement = {"debt": "dette", "cash": "espèces", "exchange": "échange", "legacy": "—"}
+    for doc in docs:
+        kind = "client" if doc.kind == "customer" else "fournisseur"
+        who = (resellers.get(doc.reseller_id, "Client comptoir") if doc.kind == "customer"
+               else suppliers.get(doc.supplier_id, "?"))
+        items = ", ".join(
+            f"{line.quantity} × {article_label(line.display.category, line.display.phone_model, line.display.reference)}"
+            for line in doc.lines
+        )
+        out.append(f"<b>{to_local(doc.created_at):%H:%M}</b> R{doc.id} {kind} {esc(who)} — "
+                   f"{da(doc.amount_cents)} ({settlement.get(doc.settlement, doc.settlement)}) : {esc(items)}")
+    if not docs:
+        out.append("aucun")
+
+    # --- Versements et frais ---
+    received = [p for p in session.scalars(
+        select(ResellerPayment).where(ResellerPayment.created_at >= start, ResellerPayment.created_at <= end)
+    ) if getattr(p, "kind", "payment") != "adjust"]
+    paid = session.scalars(
+        select(SupplierPayment).where(SupplierPayment.created_at >= start, SupplierPayment.created_at <= end,
+                                      SupplierPayment.kind == "payment")
+    ).all()
+    if received or paid:
+        out.append("\n💵 <b>Versements</b>")
+        out += [f"• reçu de {esc(resellers.get(p.reseller_id, '?'))} : {da(p.amount_cents)}" for p in received]
+        out += [f"• payé à {esc(suppliers.get(p.supplier_id, '?'))} : {da(p.amount_cents)}" for p in paid]
+    expenses = session.scalars(
+        select(Expense).where(Expense.expense_date >= local_start, Expense.expense_date <= local_end)
+    ).all()
+    if expenses:
+        out.append("\n💸 <b>Frais</b>")
+        out += [f"• {esc(e.kind)} : {da(e.amount_cents)}" + (f" — {esc(e.note)}" if e.note else "")
+                for e in expenses]
+
+    # --- Résumé ---
+    returns_margin = sum_return_deduction_cents(session, start=local_start, end=local_end)
+    expenses_total = sum(e.amount_cents for e in expenses)
+    out.append("\n📊 <b>Résumé</b>")
+    out.append(f"Chiffre d'affaires : <b>{da(revenue)}</b>")
+    out.append(f"Bénéfice brut : <b>{da(gross)}</b>")
+    if returns_margin:
+        out.append(f"− Retours : {da(returns_margin)}")
+    if expenses_total:
+        out.append(f"− Frais : {da(expenses_total)}")
+    out.append(f"Bénéfice net : <b>{da(gross - returns_margin - expenses_total)}</b>")
+    out.append(cash(session, word).splitlines()[-1].replace("Solde espèces", "Espèces de la période"))
+    return "\n".join(out)

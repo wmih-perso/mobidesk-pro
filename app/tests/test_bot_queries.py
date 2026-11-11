@@ -106,3 +106,35 @@ def test_purchase_history_lists_every_purchase(db_session):
     assert "SALAM STAR ORAN — 2 × <b>1 650 DA</b> · fact. 108053" in text
     assert "SALAM STAR ORAN — 1 × <b>1 700 DA</b>" in text
     assert "Stock initial — 3 × <b>1 680 DA</b>" in text
+
+
+def test_day_report_details_sales_purchases_returns(db_session):
+    from app.returns import create_customer_return
+    from app.models import StockMovement as SM
+
+    db = db_session
+    d, r = _setup(db)
+    salam = db.query(__import__("app.models", fromlist=["Supplier"]).Supplier).one()
+    apply_stock_batch(db, direction=1, reason="Achat fournisseur", lines=[(d.id, 2, 1650 * DA)],
+                      supplier_id=salam.id, versement_cents=1000 * DA, invoice_number="108053")
+    sale = db.query(SM).filter(SM.is_sale.is_(True)).one()
+    create_customer_return(db, lines=[(sale.id, 1, "good")], settlement="debt")
+    text = queries.day_report(db, "")
+    assert "Ventes</b> (1 ticket(s) · 4 000 DA)" in text
+    assert "rezki phone — <b>4 000 DA</b> (bénéf. 640 DA)" in text
+    assert "2 × AFF | 8I 9I A76 A96 à 2 000 DA" not in text  # pas de modèle choisi
+    assert "2 × AFF 8I 9I A76 A96 à 2 000 DA" in text
+    assert "SALAM STAR ORAN fact. 108053 — 1 produit(s), 2 pcs — <b>3 300 DA</b> (payé 1 000 DA)" in text
+    assert "R1 client rezki phone — 2 000 DA (dette) : 1 × AFF 8I 9I A76 A96" in text
+    assert "reçu de rezki phone : 500 DA" in text
+    assert "Bénéfice brut : <b>640 DA</b>" in text and "− Retours : 320 DA" in text
+    assert "Bénéfice net : <b>320 DA</b>" in text
+    assert "Exemples" in queries.day_report(db, "32/13")
+
+
+def test_period_bounds_specific_day():
+    now = datetime.datetime(2026, 11, 11, 10, 0)
+    _s, _e, local_start, local_end, label = queries.period_bounds("06/11", now)
+    assert (local_start, label) == (datetime.datetime(2026, 11, 6), "du 06/11/2026")
+    assert local_end.date() == datetime.date(2026, 11, 6)
+    assert queries.period_bounds("6-11-26", now)[2] == datetime.datetime(2026, 11, 6)

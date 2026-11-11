@@ -52,11 +52,14 @@ HELP = """<b>MobiDesk — commandes</b>
    (ou tapez simplement le nom du produit)
 ✅ <code>/dispo</code> — stock disponible (<code>/dispo a15</code>)
 ⚠️ <code>/rupture</code> — produits en stock bas
-🧾 <code>/ventes</code> — ventes du jour
-   <code>/ventes hier</code> · <code>semaine</code> · <code>mois</code>
-👤 <code>/revendeur rezki</code> — solde, dernières ventes
 """
-HELP_ADMIN = """🏷 <code>/prix a15</code> — prix d'achat par fournisseur
+HELP_ADMIN = """
+<b>Administrateur</b>
+📅 <code>/jour</code> — rapport détaillé : ventes, achats, retours, bénéfice
+   <code>/jour hier</code> · <code>/jour 06/11</code> · <code>/jour semaine</code>
+🧾 <code>/ventes</code> — résumé des ventes (<code>hier</code>, <code>semaine</code>, <code>mois</code>)
+👤 <code>/revendeur rezki</code> — solde, dernières ventes
+🏷 <code>/prix a15</code> — prix d'achat par fournisseur
 🧾 <code>/achats a15</code> — historique complet des achats
 💳 <code>/dettes</code> — revendeurs et fournisseurs
 💰 <code>/caisse</code> — espèces du jour (<code>/caisse hier</code>)
@@ -75,9 +78,18 @@ def _freshness() -> str:
 async def _reply(update: Update, text: str, with_freshness: bool = True) -> None:
     if with_freshness:
         text += _freshness()
-    for start in range(0, len(text), 4000):  # limite Telegram : 4 096 caractères
+    # Limite Telegram : 4 096 caractères par message. On coupe entre deux
+    # lignes, jamais au milieu d'une mise en forme (<b>…</b>).
+    chunks, current = [], ""
+    for line in text.split("\n"):
+        if current and len(current) + len(line) + 1 > 3900:
+            chunks.append(current)
+            current = ""
+        current = f"{current}\n{line}" if current else line
+    chunks.append(current)
+    for chunk in chunks:
         await update.effective_message.reply_text(
-            text[start:start + 4000], parse_mode=ParseMode.HTML, disable_web_page_preview=True
+            chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True
         )
 
 
@@ -230,14 +242,19 @@ async def cmd_low(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: boo
     await _reply(update, _query(queries.low_stock, admin))
 
 
-@restricted()
+@restricted(admin_only=True)
 async def cmd_sales(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: bool) -> None:
     await _reply(update, _query(queries.sales, _arg(context), admin))
 
 
-@restricted()
+@restricted(admin_only=True)
 async def cmd_reseller(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: bool) -> None:
     await _reply(update, _query(queries.reseller, _arg(context), admin))
+
+
+@restricted(admin_only=True)
+async def cmd_day(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: bool) -> None:
+    await _reply(update, _query(queries.day_report, _arg(context)))
 
 
 @restricted(admin_only=True)
@@ -283,6 +300,7 @@ def main() -> None:
     app.add_handler(CommandHandler("prix", cmd_prices))
     app.add_handler(CommandHandler("achats", cmd_purchases))
     app.add_handler(CommandHandler("ventes", cmd_sales))
+    app.add_handler(CommandHandler("jour", cmd_day))
     app.add_handler(CommandHandler("revendeur", cmd_reseller))
     app.add_handler(CommandHandler("dettes", cmd_debts))
     app.add_handler(CommandHandler("caisse", cmd_cash))
