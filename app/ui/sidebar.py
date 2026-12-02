@@ -96,8 +96,8 @@ class Sidebar(QWidget):
         self._add_nav(layout, "stock", "Stock")
         self._add_nav(layout, "ventes", "Ventes")
         self._add_nav(layout, "historique", "Historique")
-        self._add_nav(layout, "profit", "CA")
-        self._add_nav(layout, "capital", "Capital")
+        self._add_nav(layout, "profit", "Bénéfices")
+        self._add_nav(layout, "capital", "CA")
         self._buttons["capital"].setVisible(False)  # admin seulement (set_current_user)
         self._add_nav(layout, "expenses", "Frais")
         self._buttons["expenses"].setVisible(False)  # admin seulement (set_current_user)
@@ -204,7 +204,7 @@ class Sidebar(QWidget):
             btn.setChecked(True)
 
     def set_current_user(self, display_name: str, role: str) -> None:
-        """Montre/cache les boutons réservés à l'admin (Capital, Comptes)."""
+        """Montre/cache les boutons réservés à l'admin (CA, Comptes)."""
         self._accounts_btn.setVisible(role == "admin")
         self._buttons["capital"].setVisible(role == "admin")
         self._buttons["expenses"].setVisible(role == "admin")

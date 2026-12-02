@@ -60,7 +60,7 @@ class ExpensesPage(QWidget):
         outer.addWidget(title)
         hint = QLabel(
             "Livraison, transport… Ces frais sont retirés du bénéfice net de la période "
-            "(page CA)."
+            "(onglet Bénéfices)."
         )
         hint.setStyleSheet("font-size: 12px; color: #94a3b8;")
         hint.setWordWrap(True)

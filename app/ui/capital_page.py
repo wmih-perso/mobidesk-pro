@@ -1,9 +1,14 @@
-"""Onglet « Capital » (compte admin) — voir app/capital.py."""
+"""Page « CA » (compte admin) : chiffre d'affaires, déclarations, capital — voir app/ca.py et app/capital.py."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QHeaderView,
+    QTableWidget,
+    QTableWidgetItem,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -16,6 +21,11 @@ from PySide6.QtWidgets import (
 
 from app import session as _session
 from app.timeutil import to_local
+from app.ca import list_declarations, sum_revenue_cents
+from app.period import PERIOD_CHOICES, bounds_for_period
+from app.services import sum_profit_cents
+from app.ui.ca_declaration_dialog import CADeclarationDialog
+from app.ui.widgets import ALIGN_RIGHT, right_align_headers
 from app.capital import compute_capital, current_stock_value_cents, start_capital_tracking
 from app.database import session_scope
 from app.money import da_to_cents, format_da
@@ -58,10 +68,19 @@ class CapitalPage(QWidget):
         outer.setSpacing(12)
 
         header = QHBoxLayout()
-        title = QLabel("💼  Capital")
+        title = QLabel("💼  CA")
         title.setStyleSheet("font-size: 18px; font-weight: 700; color: #0f172a;")
         header.addWidget(title)
         header.addStretch()
+        header.addWidget(QLabel("Période"))
+        self.period_combo = QComboBox()
+        self.period_combo.addItems([c for c in PERIOD_CHOICES if c != "Plage personnalisée"])
+        self.period_combo.setCurrentText("Ce mois-ci")
+        self.period_combo.currentTextChanged.connect(lambda _t: self.refresh())
+        header.addWidget(self.period_combo)
+        declare_btn = QPushButton("📋  Déclarer")
+        declare_btn.clicked.connect(self._on_declare)
+        header.addWidget(declare_btn)
         self.restart_btn = QPushButton("🔄  Redémarrer le suivi")
         self.restart_btn.setObjectName("SecondaryButton")
         self.restart_btn.clicked.connect(self._on_start)
@@ -111,11 +130,79 @@ class CapitalPage(QWidget):
             start_date = to_local(report.start.started_at).strftime("%d/%m/%Y") if report else ""
             created_by = report.start.created_by if report else ""
         self.restart_btn.setVisible(report is not None)
+        self._show_revenue()
         if report is None:
             self._show_not_started()
         else:
             self._show_report(report, start_date, created_by)
+        self._show_declarations()
         self._content_layout.addStretch()
+
+    def _bounds(self):
+        return bounds_for_period(self.period_combo.currentText())
+
+    def _show_revenue(self) -> None:
+        start, end = self._bounds()
+        with session_scope() as session:
+            revenue = sum_revenue_cents(session, start=start, end=end)
+            profit = sum_profit_cents(session, start=start, end=end)
+        row = QGridLayout()
+        row.setHorizontalSpacing(14)
+        period = self.period_combo.currentText().lower()
+        row.addWidget(_card("🧾  Chiffre d'affaires", format_da(revenue),
+                            f"Ventes − retours clients ({period}).", accent="#0f172a"), 0, 0)
+        row.addWidget(_card("💰  Bénéfice net", format_da(profit),
+                            f"Marge des ventes − retours − frais ({period}).",
+                            color="#1d4ed8", accent="#1d4ed8"), 0, 1)
+        self._content_layout.addLayout(row)
+
+    def _show_declarations(self) -> None:
+        card = QFrame()
+        card.setObjectName("Card")
+        apply_card_shadow(card)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 12)
+        title = QLabel("Déclarations")
+        title.setStyleSheet("font-size: 15px; font-weight: 700;")
+        layout.addWidget(title)
+        columns = ["Date", "Espèces", "Stock", "Clients doivent", "Avoirs clients",
+                   "Dû fournisseurs", "Avoirs fourn.", "CA", "Bénéfice net", "Commentaire"]
+        with session_scope() as session:
+            decls = list_declarations(session)
+        table = QTableWidget(len(decls), len(columns))
+        table.setHorizontalHeaderLabels(columns)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setAlternatingRowColors(True)
+        table.setShowGrid(False)
+        table.verticalHeader().setVisible(False)
+        table.setFrameShape(QFrame.Shape.NoFrame)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setStretchLastSection(True)
+        right_align_headers(table, range(1, len(columns) - 1))
+        for r, d in enumerate(decls):
+            values = [d.declared_at.strftime("%d/%m/%Y %H:%M"), format_da(d.cash_cents),
+                      format_da(d.stock_cents), format_da(d.client_debt_cents),
+                      format_da(d.client_credit_cents), format_da(d.supplier_debt_cents),
+                      format_da(d.supplier_credit_cents), format_da(d.revenue_cents),
+                      format_da(d.profit_cents), d.comment]
+            for c, v in enumerate(values):
+                item = QTableWidgetItem(v)
+                if 1 <= c < len(values) - 1:
+                    item.setTextAlignment(ALIGN_RIGHT)
+                table.setItem(r, c, item)
+        table.setMinimumHeight(40 + 40 * min(max(len(decls), 1), 8))
+        table.verticalHeader().setDefaultSectionSize(40)
+        layout.addWidget(table)
+        if not decls:
+            empty = QLabel("Aucune déclaration. Cliquez sur « Déclarer » pour enregistrer vos espèces.")
+            empty.setStyleSheet(_HINT_STYLE)
+            layout.addWidget(empty)
+        self._content_layout.addWidget(card)
+
+    def _on_declare(self) -> None:
+        start, end = self._bounds()
+        if CADeclarationDialog(start, end, parent=self).exec():
+            self.refresh()
 
     def _show_not_started(self) -> None:
         card = QFrame()
