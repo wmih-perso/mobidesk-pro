@@ -96,7 +96,7 @@ class Sidebar(QWidget):
         self._add_nav(layout, "stock", "Stock")
         self._add_nav(layout, "ventes", "Ventes")
         self._add_nav(layout, "historique", "Historique")
-        self._add_nav(layout, "profit", "Bénéfices")
+        self._add_nav(layout, "profit", "CA")
         self._add_nav(layout, "capital", "Capital")
         self._buttons["capital"].setVisible(False)  # admin seulement (set_current_user)
         self._add_nav(layout, "expenses", "Frais")

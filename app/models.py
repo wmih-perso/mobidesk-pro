@@ -530,3 +530,33 @@ class Expense(Base):
     # Nom de la personne connectée, figé à la saisie.
     cashier_name: Mapped[str] = mapped_column(String(100), default="")
     created_at: Mapped[datetime.datetime] = mapped_column(default=_now)
+
+
+class CADeclaration(Base):
+    """Déclaration du chiffre d'affaires (page CA) : photo figée de la
+    situation — espèces comptées, stock, soldes clients et fournisseurs, CA et
+    bénéfice de la période. Les montants sont copiés au moment de la
+    déclaration : un changement ultérieur de stock ou de prix ne les modifie
+    pas."""
+
+    __tablename__ = "ca_declarations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Date/heure du comptage (heure locale, saisie par l'utilisateur).
+    declared_at: Mapped[datetime.datetime] = mapped_column(index=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(default=_now)
+    # Période du CA / bénéfice (heure locale ; None = pas de borne).
+    period_start: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    period_end: Mapped[datetime.datetime | None] = mapped_column(default=None)
+
+    cash_cents: Mapped[int] = mapped_column(default=0)
+    stock_cents: Mapped[int] = mapped_column(default=0)
+    client_debt_cents: Mapped[int] = mapped_column(default=0)  # les clients nous doivent
+    client_credit_cents: Mapped[int] = mapped_column(default=0)  # avoirs : on doit aux clients
+    supplier_debt_cents: Mapped[int] = mapped_column(default=0)  # on doit aux fournisseurs
+    supplier_credit_cents: Mapped[int] = mapped_column(default=0)  # avoirs : les fournisseurs nous doivent
+    revenue_cents: Mapped[int] = mapped_column(default=0)  # CA net (ventes − retours)
+    profit_cents: Mapped[int] = mapped_column(default=0)  # bénéfice net (après frais)
+
+    comment: Mapped[str] = mapped_column(String(255), default="")
+    created_by: Mapped[str] = mapped_column(String(100), default="")

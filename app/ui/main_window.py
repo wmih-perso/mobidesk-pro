@@ -325,7 +325,7 @@ class MainWindow(QMainWindow):
         buttons = [
             ("monitor",   "Stock",         "#7b1fa2", "stock"),
             ("list",      "Historique",    "#f57c00", "historique"),
-            ("coin",      "Bénéfices",     "#2563eb", "profit"),
+            ("coin",      "CA",             "#2563eb", "profit"),
             ("home",      "Vente comptoir","#43a047", "sale"),
             ("users",     "Contacts",      "#1976d2", "contacts"),
             ("download",  "Retours",       "#e64a19", "returns"),
