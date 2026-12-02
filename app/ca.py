@@ -10,7 +10,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.capital import current_stock_value_cents
-from app.models import CADeclaration, Reseller, ReturnDoc, ReturnLine, Supplier
+from app.models import (
+    CADeclaration, Reseller, ResellerPayment, ReturnDoc, ReturnLine, StockMovement,
+    Supplier, SupplierPayment,
+)
 from app.services import StockError, list_sales, sum_profit_cents
 from app.timeutil import to_utc
 
@@ -112,3 +115,44 @@ def list_declarations(session: Session) -> list[CADeclaration]:
             select(CADeclaration).order_by(CADeclaration.declared_at.desc(), CADeclaration.id.desc())
         ).all()
     )
+
+
+@dataclass
+class ContactBalance:
+    name: str
+    balance_cents: int  # > 0 = dette (client nous doit / on doit au fournisseur), < 0 = avoir
+    last_date: datetime.datetime | None  # dernier mouvement (UTC, comme la base)
+
+
+def _max_date(session: Session, column, *conditions):
+    return session.scalar(select(func.max(column)).where(*conditions))
+
+
+def list_contact_balances(session: Session, kind: str) -> list[ContactBalance]:
+    """Clients (kind="client") ou fournisseurs (kind="supplier") dont le solde
+    n'est pas nul, avec la date de leur dernier mouvement (vente/achat,
+    versement, retour). Le plus gros solde d'abord."""
+    if kind == "client":
+        contacts = session.scalars(select(Reseller).where(Reseller.balance_cents != 0)).all()
+        def dates(c):
+            return [
+                _max_date(session, StockMovement.created_at,
+                          StockMovement.reseller_id == c.id, StockMovement.is_sale.is_(True)),
+                _max_date(session, ResellerPayment.created_at, ResellerPayment.reseller_id == c.id),
+                _max_date(session, ReturnDoc.created_at, ReturnDoc.reseller_id == c.id),
+            ]
+    else:
+        contacts = session.scalars(select(Supplier).where(Supplier.balance_cents != 0)).all()
+        def dates(c):
+            return [
+                _max_date(session, StockMovement.created_at,
+                          StockMovement.supplier_id == c.id, StockMovement.change_quantity > 0),
+                _max_date(session, SupplierPayment.created_at, SupplierPayment.supplier_id == c.id),
+                _max_date(session, ReturnDoc.created_at, ReturnDoc.supplier_id == c.id),
+            ]
+    rows = []
+    for c in contacts:
+        found = [d for d in dates(c) if d is not None]
+        rows.append(ContactBalance(c.name, c.balance_cents, max(found) if found else None))
+    rows.sort(key=lambda r: -abs(r.balance_cents))
+    return rows

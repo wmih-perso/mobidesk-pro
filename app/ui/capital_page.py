@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from app import session as _session
 from app.timeutil import to_local
-from app.ca import list_declarations, sum_revenue_cents
+from app.ca import list_contact_balances, list_declarations, sum_revenue_cents
 from app.period import PERIOD_CHOICES, bounds_for_period
 from app.services import sum_profit_cents
 from app.ui.ca_declaration_dialog import CADeclarationDialog
@@ -131,6 +131,7 @@ class CapitalPage(QWidget):
             created_by = report.start.created_by if report else ""
         self.restart_btn.setVisible(report is not None)
         self._show_revenue()
+        self._show_contacts()
         if report is None:
             self._show_not_started()
         else:
@@ -155,6 +156,53 @@ class CapitalPage(QWidget):
                             f"Marge des ventes − retours − frais ({period}).",
                             color="#1d4ed8", accent="#1d4ed8"), 0, 1)
         self._content_layout.addLayout(row)
+
+    def _show_contacts(self) -> None:
+        """Clients et fournisseurs avec un solde, et la date de leur dernier mouvement."""
+        with session_scope() as session:
+            clients = list_contact_balances(session, "client")
+            suppliers = list_contact_balances(session, "supplier")
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        row.addWidget(self._contacts_card("Clients", clients, "doit", "avoir"))
+        row.addWidget(self._contacts_card("Fournisseurs", suppliers, "à payer", "avoir"))
+        self._content_layout.addLayout(row)
+
+    def _contacts_card(self, title: str, rows, debt_word: str, credit_word: str) -> QFrame:
+        card = QFrame()
+        card.setObjectName("Card")
+        apply_card_shadow(card)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 12)
+        heading = QLabel(title)
+        heading.setStyleSheet("font-size: 15px; font-weight: 700;")
+        layout.addWidget(heading)
+        table = QTableWidget(len(rows), 3)
+        table.setHorizontalHeaderLabels(["Nom", "Solde", "Dernier mouvement"])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setAlternatingRowColors(True)
+        table.setShowGrid(False)
+        table.verticalHeader().setVisible(False)
+        table.setFrameShape(QFrame.Shape.NoFrame)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        right_align_headers(table, [1])
+        table.verticalHeader().setDefaultSectionSize(36)
+        for r, c in enumerate(rows):
+            word = debt_word if c.balance_cents > 0 else credit_word
+            date = to_local(c.last_date).strftime("%d/%m/%Y") if c.last_date else "—"
+            for col, text in enumerate([c.name, f"{format_da(abs(c.balance_cents))} ({word})", date]):
+                item = QTableWidgetItem(text)
+                if col == 1:
+                    item.setTextAlignment(ALIGN_RIGHT)
+                table.setItem(r, col, item)
+        table.setMinimumHeight(40 + 36 * min(max(len(rows), 1), 6))
+        layout.addWidget(table)
+        if not rows:
+            empty = QLabel("Aucun solde en cours.")
+            empty.setStyleSheet(_HINT_STYLE)
+            layout.addWidget(empty)
+        return card
 
     def _show_declarations(self) -> None:
         card = QFrame()

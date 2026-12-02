@@ -43,3 +43,18 @@ def test_declaration_profit_uses_period(db_session):
     )
     assert d.profit_cents == -1000 and d.revenue_cents == 0
     assert sum_revenue_cents(db_session) == 0
+
+
+def test_contact_balances_last_date(db_session):
+    from app.ca import list_contact_balances
+    from app.models import SupplierPayment
+    f = Supplier(name="F1", balance_cents=5000)
+    c = Reseller(name="C1", balance_cents=-300)
+    db_session.add_all([f, c, Supplier(name="Zero", balance_cents=0)])
+    db_session.flush()
+    db_session.add(SupplierPayment(supplier_id=f.id, amount_cents=100, created_at=D(2026, 11, 3)))
+    db_session.flush()
+    sup = list_contact_balances(db_session, "supplier")
+    assert [(r.name, r.balance_cents, r.last_date) for r in sup] == [("F1", 5000, D(2026, 11, 3))]
+    cli = list_contact_balances(db_session, "client")
+    assert cli[0].name == "C1" and cli[0].last_date is None
