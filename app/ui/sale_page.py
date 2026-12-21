@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.database import session_scope
+from app.discount import allocate_remise
 from app.paths import get_data_dir
 from pathlib import Path
 
@@ -910,11 +911,10 @@ class SalePage(QWidget):
     def _check_not_below_cost(self, remise_cents: int, subtotal_cents: int) -> bool:
         """E6 : refuse une vente dont une ligne (remise comprise) est vendue
         sous le coût d'achat FIFO des pièces qui vont sortir du stock."""
-        ratio = remise_cents / subtotal_cents if subtotal_cents > 0 else 0.0
+        units, _applied = self._discounted_units(remise_cents)
         below = []
-        for display_id, _ret, _who, qty_spin, price_spin, _model in self._line_rows:
+        for (display_id, _ret, _who, qty_spin, price_spin, _model), unit in zip(self._line_rows, units):
             qty = qty_spin.value()
-            unit = round(da_to_cents(price_spin.value()) * (1 - ratio))
             cost = fifo_cost_for_quantity(
                 self._lots_by_id.get(display_id, []), qty, self._purchase_by_id.get(display_id, 0)
             )
@@ -937,6 +937,15 @@ class SalePage(QWidget):
                 "ou demandez à l'administrateur."
             )
         return False
+
+    def _discounted_units(self, remise_cents: int) -> tuple[list[int], int]:
+        """Prix unitaires après remise (répartie en dinars entiers) et remise
+        réellement appliquée — voir app/discount.py."""
+        return allocate_remise(
+            [(qty.value(), da_to_cents(price.value()))
+             for _d, _ret, _who, qty, price, _model in self._line_rows],
+            remise_cents,
+        )
 
     def _remove_line_row(self, qty_spin: ModernSpinBox) -> None:
         for i, (_d_id, _ret, _who, spin, _price, _model) in enumerate(self._line_rows):
@@ -961,7 +970,7 @@ class SalePage(QWidget):
             item = self.lines_table.item(i, 7)
             if item:
                 item.setText(format_da(line_total))
-        remise = min(da_to_cents(self.remise_spin.value()), subtotal)
+        _units, remise = self._discounted_units(da_to_cents(self.remise_spin.value()))
         net = max(0, subtotal - remise)
         da_val = cents_to_da(net)
         self.total_label.setText(f"{da_val:,.2f}".replace(",", " ").replace(".", ","))
@@ -1005,7 +1014,7 @@ class SalePage(QWidget):
             da_to_cents(price.value()) * qty.value()
             for _d_id, _ret, _who, qty, price, _model in self._line_rows
         )
-        remise_cents = min(da_to_cents(self.remise_spin.value()), subtotal_cents)
+        _units, remise_cents = self._discounted_units(da_to_cents(self.remise_spin.value()))
         net_cents = max(0, subtotal_cents - remise_cents)
 
         if not self._check_not_below_cost(remise_cents, subtotal_cents):
@@ -1045,13 +1054,12 @@ class SalePage(QWidget):
         remise_cents: int,
         versement_cents: int | None,
     ) -> None:
-        discount_ratio = remise_cents / subtotal_cents if subtotal_cents > 0 else 0.0
+        units, remise_cents = self._discounted_units(remise_cents)
         lines = []
-        for display_id, _ret, _who, qty_spin, price_spin, model_combo in self._line_rows:
+        for (display_id, _ret, _who, qty_spin, price_spin, model_combo), unit_price in zip(
+            self._line_rows, units
+        ):
             list_price = da_to_cents(price_spin.value())  # prix affiché sur le ticket
-            unit_price = list_price
-            if discount_ratio > 0:
-                unit_price = round(unit_price * (1 - discount_ratio))
             lines.append(
                 (display_id, qty_spin.value(), unit_price, model_combo.currentData() or "", list_price)
             )

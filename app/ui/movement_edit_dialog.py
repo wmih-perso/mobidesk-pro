@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.database import session_scope
+from app.discount import allocate_remise
 from app.money import cents_to_da, da_to_cents, format_da
 from app.services import (
     StockError,
@@ -345,16 +346,16 @@ class MovementEditDialog(FramelessDialog):
             fallback = {
                 d.id: d.purchase_price_cents for d in list_displays(session) if d.id in new_ids
             }
-        gross = sum(qty * price for _d, qty, price in lines)
-        ratio = (min(self._remise_cents / gross, 1.0)
-                 if self._uses_list_price and gross > 0 else 0.0)
+        remise = self._remise_cents if self._uses_list_price else 0
+        units, _applied = allocate_remise([(qty, price) for _d, qty, price in lines], remise)
         below = []
-        for (display_id, qty, price), (_did, _spin, price_spin) in zip(lines, self._line_rows):
+        for (display_id, qty, price), (_did, _spin, price_spin), unit in zip(
+            lines, self._line_rows, units
+        ):
             if display_id in self._cost_by_display:
                 cost = self._cost_by_display[display_id] * qty
             else:
                 cost = fifo_cost_for_quantity(lots.get(display_id, []), qty, fallback.get(display_id, 0))
-            unit = round(price * (1 - ratio))
             if unit * qty < cost:
                 price_spin.setStyleSheet(
                     "QDoubleSpinBox { border: 2px solid #dc2626; border-radius: 4px; background: #fef2f2; }"
@@ -387,10 +388,11 @@ class MovementEditDialog(FramelessDialog):
             return
         if self._is_sale:
             if self._uses_list_price:
-                # Même remise (montant) répartie sur les nouveaux prix.
-                gross = sum(qty * price for _d, qty, price in lines)
-                ratio = min(self._remise_cents / gross, 1.0) if gross > 0 else 0.0
-                lines = [(d, qty, round(price * (1 - ratio)), price) for d, qty, price in lines]
+                # Même remise (montant) répartie sur les nouveaux prix, en DA entiers.
+                units, _applied = allocate_remise(
+                    [(qty, price) for _d, qty, price in lines], self._remise_cents
+                )
+                lines = [(d, qty, unit, price) for (d, qty, price), unit in zip(lines, units)]
             else:
                 lines = [(d, qty, price, price) for d, qty, price in lines]
 

@@ -485,6 +485,37 @@ def _seed_default_admin(engine) -> None:
         connection.commit()
 
 
+ROUNDING_NOTE = "Arrondi au dinar (centimes d'une ancienne remise)"
+
+
+def _round_balance_centimes(engine) -> None:
+    """Arrondit au dinar les soldes clients et fournisseurs qui ont des
+    centimes. Ils venaient de l'ancienne répartition de la remise (avant la
+    v2.4.32) et des retours d'articles vendus avec cette remise. Chaque arrondi
+    est un ajustement visible dans l'historique du contact."""
+    tables = (
+        ("resellers", "reseller_payments", "reseller_id"),
+        ("suppliers", "supplier_payments", "supplier_id"),
+    )
+    with engine.connect() as connection:
+        for contacts, payments, fk in tables:
+            rows = connection.exec_driver_sql(
+                f"SELECT id, balance_cents FROM {contacts} WHERE balance_cents % 100 != 0"
+            ).fetchall()
+            for contact_id, before in rows:
+                after = (before + 50) // 100 * 100  # au dinar le plus proche
+                connection.exec_driver_sql(
+                    f"INSERT INTO {payments} ({fk}, kind, amount_cents, balance_before_cents,"
+                    " balance_after_cents, note, cashier_name, created_at)"
+                    " VALUES (?, 'adjust', ?, ?, ?, ?, 'Système', CURRENT_TIMESTAMP)",
+                    (contact_id, before - after, before, after, ROUNDING_NOTE),
+                )
+                connection.exec_driver_sql(
+                    f"UPDATE {contacts} SET balance_cents = ? WHERE id = ?", (after, contact_id)
+                )
+        connection.commit()
+
+
 def init_engine(database_path: Path | str | None = None):
     """Crée le moteur, active les clés étrangères et crée les tables manquantes."""
     global _engine, _session_factory
@@ -509,6 +540,7 @@ def init_engine(database_path: Path | str | None = None):
     _seed_default_admin(_engine)
     _seed_counter_reseller(_engine)
     _migrate_legacy_returns(_engine)
+    _round_balance_centimes(_engine)
     _session_factory = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
 

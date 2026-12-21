@@ -520,3 +520,34 @@ def test_counter_reseller_is_created_once(tmp_path):
     with engine.connect() as connection:
         (count,) = connection.exec_driver_sql("SELECT COUNT(*) FROM resellers").fetchone()
     assert count == 1
+
+
+def test_balance_centimes_are_rounded_with_visible_adjustment(tmp_path):
+    from app.database import ROUNDING_NOTE, init_engine
+
+    db = tmp_path / "stock.db"
+    engine = init_engine(db)
+    with engine.connect() as c:
+        c.exec_driver_sql(
+            "INSERT INTO resellers (name, phone, address, notes, is_active, balance_cents,"
+            " created_at, updated_at) VALUES"
+            " ('A', '', '', '', 1, 839998, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),"
+            " ('K', '', '', '', 1, 625047, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),"
+            " ('R', '', '', '', 1, -1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),"
+            " ('OK', '', '', '', 1, 500000, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        )
+        c.commit()
+
+    engine = init_engine(db)  # redémarrage
+    init_engine(db)  # deuxième redémarrage : rien de plus
+    with engine.connect() as c:
+        balances = dict(c.exec_driver_sql("SELECT name, balance_cents FROM resellers").fetchall())
+        adjusts = c.exec_driver_sql(
+            "SELECT r.name, p.amount_cents, p.balance_before_cents, p.balance_after_cents"
+            " FROM reseller_payments p JOIN resellers r ON r.id = p.reseller_id"
+            " WHERE p.kind = 'adjust' AND p.note = ? ORDER BY r.name",
+            (ROUNDING_NOTE,),
+        ).fetchall()
+    assert balances["A"] == 840000 and balances["K"] == 625000
+    assert balances["R"] == 0 and balances["OK"] == 500000
+    assert adjusts == [("A", -2, 839998, 840000), ("K", 47, 625047, 625000), ("R", -1, -1, 0)]

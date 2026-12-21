@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.database import session_scope
+from app.discount import allocate_remise
 from app.money import cents_to_da, da_to_cents, format_da
 from app.services import StockError, apply_stock_batch, list_displays, list_resellers
 from app.ui.frameless_dialog import FramelessDialog
@@ -410,7 +411,7 @@ class SaleDialog(FramelessDialog):
             da_to_cents(price.value()) * qty.value()
             for _d_id, _ret, _who, qty, price in self._line_rows
         )
-        remise = min(da_to_cents(self.remise_spin.value()), subtotal)
+        _units, remise = self._discounted_units()
         net = max(0, subtotal - remise)
         self.versement_spin.blockSignals(True)
         self.versement_spin.setValue(cents_to_da(net))
@@ -422,7 +423,7 @@ class SaleDialog(FramelessDialog):
             da_to_cents(price.value()) * qty.value()
             for _d_id, _ret, _who, qty, price in self._line_rows
         )
-        remise = min(da_to_cents(self.remise_spin.value()), subtotal)
+        _units, remise = self._discounted_units()
         net = max(0, subtotal - remise)
         vers = da_to_cents(self.versement_spin.value())
         reste = max(0, net - vers)
@@ -580,6 +581,13 @@ class SaleDialog(FramelessDialog):
                 break
         self._update_total()
 
+    def _discounted_units(self) -> tuple[list[int], int]:
+        """Prix unitaires après remise (dinars entiers) et remise appliquée."""
+        return allocate_remise(
+            [(qty.value(), da_to_cents(price.value())) for _d, _r, _w, qty, price in self._line_rows],
+            da_to_cents(self.remise_spin.value()),
+        )
+
     def _update_total(self) -> None:
         subtotal = 0
         for i, (_d_id, _ret, _who, qty_spin, price_spin) in enumerate(self._line_rows):
@@ -588,7 +596,7 @@ class SaleDialog(FramelessDialog):
             item = self.lines_table.item(i, 5)
             if item:
                 item.setText(format_da(line_total))
-        remise = min(da_to_cents(self.remise_spin.value()), subtotal)
+        _units, remise = self._discounted_units()
         net = max(0, subtotal - remise)
         da_val = cents_to_da(net)
         self.total_label.setText(f"{da_val:,.2f}".replace(",", " ").replace(".", ","))
@@ -610,19 +618,11 @@ class SaleDialog(FramelessDialog):
         sale_type = self._sale_type()
         reseller_id = self.reseller_combo.currentData() if sale_type == "wholesale" else None
 
-        subtotal_cents = sum(
-            da_to_cents(price.value()) * qty.value()
-            for _d_id, _ret, _who, qty, price in self._line_rows
-        )
-        remise_cents = min(da_to_cents(self.remise_spin.value()), subtotal_cents)
-        discount_ratio = remise_cents / subtotal_cents if subtotal_cents > 0 else 0.0
-
-        lines = []
-        for display_id, _ret, _who, qty_spin, price_spin in self._line_rows:
-            unit_price = da_to_cents(price_spin.value())
-            if discount_ratio > 0:
-                unit_price = round(unit_price * (1 - discount_ratio))
-            lines.append((display_id, qty_spin.value(), unit_price))
+        units, remise_cents = self._discounted_units()
+        lines = [
+            (display_id, qty_spin.value(), unit_price)
+            for (display_id, _ret, _who, qty_spin, _price), unit_price in zip(self._line_rows, units)
+        ]
 
         versement_cents = None
         if reseller_id is not None and sale_type == "wholesale":

@@ -1,6 +1,6 @@
 [project]
 name = "mobidesk-pro"
-version = "2.4.31"
+version = "2.4.32"
 description = "Gestion de stock des afficheurs de téléphones"
 requires-python = ">=3.12"
 dependencies = [
